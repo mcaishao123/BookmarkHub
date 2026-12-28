@@ -1,7 +1,5 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import ReactDOM from 'react-dom/client';
-import { Dropdown, Badge } from 'react-bootstrap';
-import { IconContext } from 'react-icons'
 import {
     AiOutlineCloudUpload, AiOutlineCloudDownload,
     AiOutlineCloudSync, AiOutlineSetting, AiOutlineClear,
@@ -9,54 +7,115 @@ import {
 } from 'react-icons/ai'
 import 'bootstrap/dist/css/bootstrap.min.css';
 import './popup.css'
+
+type ActionName = 'upload' | 'download' | 'removeAll' | 'setting';
+
 const Popup: React.FC = () => {
     const [count, setCount] = useState({ local: "0", remote: "0" })
-    useEffect(() => {
-        document.addEventListener('click', (e: MouseEvent) => {
-            let elem = e.target as HTMLInputElement;
-            if (elem != null && elem.className === 'dropdown-item') {
-                elem.setAttribute('disabled', 'disabled');
-                browser.runtime.sendMessage({ name: elem.name })
-                    .then((res) => {
-                        elem.removeAttribute('disabled');
-                        console.log("msg", Date.now())
-                    })
-                    .catch(c => {
-                        console.log("error", c)
-                    });
-            }
+    const [busy, setBusy] = useState<ActionName | null>(null)
+
+    const refreshCounts = useCallback(async () => {
+        const data = await browser.storage.local.get(["localCount", "remoteCount"]);
+        setCount({
+            local: String(data["localCount"] ?? 0),
+            remote: String(data["remoteCount"] ?? 0)
         });
     }, [])
+
     useEffect(() => {
-        let getSetting = async () => {
-            let data = await browser.storage.local.get(["localCount", "remoteCount"]);
-            setCount({ local: data["localCount"], remote: data["remoteCount"] });
+        refreshCounts();
+        const onStorageChanged = (changes: Record<string, unknown>, areaName: string) => {
+            if (areaName !== 'local') return;
+            if (changes.localCount || changes.remoteCount) {
+                refreshCounts();
+            }
+        };
+        browser.storage.onChanged.addListener(onStorageChanged);
+        return () => browser.storage.onChanged.removeListener(onStorageChanged);
+    }, [refreshCounts])
+
+    const runAction = async (name: ActionName) => {
+        if (busy) return;
+        setBusy(name);
+        try {
+            await browser.runtime.sendMessage({ name });
+        } catch (c) {
+            console.log("error", c)
+        } finally {
+            setBusy(null);
+            refreshCounts();
         }
-        getSetting();
-    }, [])
+    }
+
     return (
-        <IconContext.Provider value={{ className: 'dropdown-item-icon' }}>
-            <Dropdown.Menu show>
-                <Dropdown.Item name='upload' as="button" title={browser.i18n.getMessage('uploadBookmarksDesc')}><AiOutlineCloudUpload />{browser.i18n.getMessage('uploadBookmarks')}</Dropdown.Item>
-                <Dropdown.Item name='download' as="button" title={browser.i18n.getMessage('downloadBookmarksDesc')}><AiOutlineCloudDownload />{browser.i18n.getMessage('downloadBookmarks')}</Dropdown.Item>
-                <Dropdown.Item name='removeAll' as="button" title={browser.i18n.getMessage('removeAllBookmarksDesc')}><AiOutlineClear />{browser.i18n.getMessage('removeAllBookmarks')}</Dropdown.Item>
-                <Dropdown.Divider />
-                <Dropdown.Item name='setting' as="button"><AiOutlineSetting />{browser.i18n.getMessage('settings')}</Dropdown.Item>
-                <Dropdown.ItemText>
-                    <AiOutlineInfoCircle /><a href="https://github.com/dudor/BookmarkHub" target="_blank">{browser.i18n.getMessage('help')}</a>|
-                    <Badge id="localCount" variant="light" title={browser.i18n.getMessage('localCount')}>{count["local"]}</Badge>/<Badge id="remoteCount" variant="light" title={browser.i18n.getMessage('remoteCount')}>{count["remote"]}</Badge>|
-                    <a href="https://github.com/dudor" target="_blank" title={browser.i18n.getMessage('author')}><AiOutlineGithub /></a>
-                </Dropdown.ItemText>
-            </Dropdown.Menu >
-        </IconContext.Provider>
+        <div className="popup">
+            <header className="popup-header">
+                <div className="popup-brand">
+                    <span className="popup-brand-mark"><AiOutlineCloudSync /></span>
+                    <span className="popup-brand-name">BookmarkHub</span>
+                </div>
+                <div className="popup-counts">
+                    <span title={browser.i18n.getMessage('localCount')}>{count.local}</span>
+                    <span className="popup-counts-sep">/</span>
+                    <span title={browser.i18n.getMessage('remoteCount')}>{count.remote}</span>
+                </div>
+            </header>
+
+            <div className="popup-actions">
+                <button
+                    type="button"
+                    className="popup-action"
+                    title={browser.i18n.getMessage('uploadBookmarksDesc')}
+                    disabled={busy !== null}
+                    onClick={() => runAction('upload')}
+                >
+                    <span className="popup-action-icon upload"><AiOutlineCloudUpload /></span>
+                    <span className="popup-action-label">{browser.i18n.getMessage('uploadBookmarks')}</span>
+                </button>
+                <button
+                    type="button"
+                    className="popup-action"
+                    title={browser.i18n.getMessage('downloadBookmarksDesc')}
+                    disabled={busy !== null}
+                    onClick={() => runAction('download')}
+                >
+                    <span className="popup-action-icon download"><AiOutlineCloudDownload /></span>
+                    <span className="popup-action-label">{browser.i18n.getMessage('downloadBookmarks')}</span>
+                </button>
+                <button
+                    type="button"
+                    className="popup-action danger"
+                    title={browser.i18n.getMessage('removeAllBookmarksDesc')}
+                    disabled={busy !== null}
+                    onClick={() => runAction('removeAll')}
+                >
+                    <span className="popup-action-icon danger"><AiOutlineClear /></span>
+                    <span className="popup-action-label">{browser.i18n.getMessage('removeAllBookmarks')}</span>
+                </button>
+            </div>
+
+            <footer className="popup-footer">
+                <button
+                    type="button"
+                    className="popup-footer-link"
+                    disabled={busy !== null}
+                    onClick={() => runAction('setting')}
+                >
+                    <AiOutlineSetting />{browser.i18n.getMessage('settings')}
+                </button>
+                <a href="https://github.com/dudor/BookmarkHub" target="_blank" rel="noreferrer">
+                    <AiOutlineInfoCircle />{browser.i18n.getMessage('help')}
+                </a>
+                <a href="https://github.com/dudor" target="_blank" rel="noreferrer" title={browser.i18n.getMessage('author')}>
+                    <AiOutlineGithub />
+                </a>
+            </footer>
+        </div>
     )
 }
-
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
         <Popup />
     </React.StrictMode>,
 );
-
-
