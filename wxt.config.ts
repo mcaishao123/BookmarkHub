@@ -4,6 +4,7 @@ import { defineConfig } from 'wxt';
 export default defineConfig({
   extensionApi: 'chrome',
   srcDir: 'src',
+  outDir: 'dist',
   modules: ['@wxt-dev/module-react', '@wxt-dev/auto-icons'],
   manifest: {
     name: "__MSG_extensionName__",
