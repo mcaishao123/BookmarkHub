@@ -9,17 +9,26 @@ export class BookmarkInfo {
     unmodifiable?: "managed" | undefined;
     type?: "bookmark" | "folder" | "separator" | undefined;
     children?: BookmarkInfo[] | undefined;
+    syncId?: string | undefined;
+    updatedAt?: number | undefined;
     public constructor(title: string, url?: string, children?: BookmarkInfo[]) {
         this.title = title;
         this.url = url;
         this.children = children;
     }
 }
+export class Tombstone {
+    syncId: string = "";
+    deletedAt: number = 0;
+    device?: string | undefined;
+}
 export class SyncDataInfo {
     browser: string = "chrome";
     version: string = "1.0.0";
     createDate: number = Date.now();
     bookmarks: BookmarkInfo[] | undefined = [];
+    deleted?: Tombstone[] | undefined = [];
+    deviceId?: string | undefined;
 }
 
 export enum BrowserType { FIREFOX, CHROME, EDGE }

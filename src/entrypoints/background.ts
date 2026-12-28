@@ -3,6 +3,23 @@ import { Setting } from '../utils/setting'
 import iconLogo from '../assets/icon.png'
 import { OperType, BookmarkInfo, SyncDataInfo, RootBookmarksType, BrowserType } from '../utils/models'
 import { Bookmarks } from 'wxt/browser'
+import {
+  assignNewSyncId,
+  applyMergedToLocal,
+  bootstrapLocalMatching,
+  buildSyncData,
+  emptyFlattenedTree,
+  flattenLocalTree,
+  flattenRemoteTree,
+  handleBookmarkChanged,
+  handleBookmarkCreated,
+  isLegacyRemote,
+  mergeTrees,
+  recordTombstonesForIds,
+  withSyncState,
+} from '../utils/bookmarkSync'
+import type { LocalSyncState } from '../utils/bookmarkSync'
+
 export default defineBackground(() => {
 
   browser.runtime.onInstalled.addListener(c => {
@@ -12,6 +29,10 @@ export default defineBackground(() => {
   let curBrowserType = BrowserType.CHROME;
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.name === 'upload') {
+      if (curOperType !== OperType.NONE) {
+        sendResponse(false);
+        return true;
+      }
       curOperType = OperType.SYNC
       uploadBookmarks().then(() => {
         curOperType = OperType.NONE
@@ -21,6 +42,10 @@ export default defineBackground(() => {
       });
     }
     if (msg.name === 'download') {
+      if (curOperType !== OperType.NONE) {
+        sendResponse(false);
+        return true;
+      }
       curOperType = OperType.SYNC
       downloadBookmarks().then(() => {
         curOperType = OperType.NONE
@@ -31,8 +56,12 @@ export default defineBackground(() => {
 
     }
     if (msg.name === 'removeAll') {
+      if (curOperType !== OperType.NONE) {
+        sendResponse(false);
+        return true;
+      }
       curOperType = OperType.REMOVE
-      clearBookmarkTree().then(() => {
+      removeAllBookmarks().then(() => {
         curOperType = OperType.NONE
         browser.action.setBadgeText({ text: "" });
         refreshLocalCount();
@@ -53,6 +82,7 @@ export default defineBackground(() => {
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
       refreshLocalCount();
+      handleBookmarkCreated(id, info?.dateAdded).catch(err => console.error(err));
     }
   });
   browser.bookmarks.onChanged.addListener((id, info) => {
@@ -60,6 +90,7 @@ export default defineBackground(() => {
       // console.log("onChanged", id, info)
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
+      handleBookmarkChanged(id).catch(err => console.error(err));
     }
   })
   browser.bookmarks.onMoved.addListener((id, info) => {
@@ -67,6 +98,7 @@ export default defineBackground(() => {
       // console.log("onMoved", id, info)
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
+      handleBookmarkChanged(id).catch(err => console.error(err));
     }
   })
   browser.bookmarks.onRemoved.addListener((id, info) => {
@@ -75,10 +107,31 @@ export default defineBackground(() => {
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
       refreshLocalCount();
+      const removedIds: string[] = [id];
+      const node = (info as any)?.node as BookmarkInfo | undefined;
+      if (node?.children) {
+        node.children.forEach(child => collectBookmarkIds(child, removedIds));
+      }
+      recordTombstonesForIds(removedIds).catch(err => console.error(err));
     }
   })
 
+  function collectBookmarkIds(node: BookmarkInfo | undefined, out: string[]) {
+    if (!node) return;
+    if (node.id) out.push(node.id);
+    node.children?.forEach(child => collectBookmarkIds(child, out));
+  }
+
   async function uploadBookmarks() {
+    await syncBookmarks('upload');
+  }
+
+  async function downloadBookmarks() {
+    await syncBookmarks('download');
+  }
+
+  async function syncBookmarks(mode: 'upload' | 'download') {
+    const titleKey = mode === 'upload' ? 'uploadBookmarks' : 'downloadBookmarks';
     try {
       let setting = await Setting.build()
       if (setting.githubToken == '') {
@@ -90,12 +143,79 @@ export default defineBackground(() => {
       if (setting.gistFileName == '') {
         throw new Error("Gist File Not Found");
       }
-      let bookmarks = await getBookmarks();
-      let syncdata = new SyncDataInfo();
-      syncdata.version = browser.runtime.getManifest().version;
-      syncdata.createDate = Date.now();
-      syncdata.bookmarks = formatBookmarks(bookmarks);
-      syncdata.browser = navigator.userAgent;
+
+      const localTree = await getBookmarks();
+      const browserType = curBrowserType;
+      const remoteRaw = await BookmarkService.get();
+      let remoteData: SyncDataInfo | null = null;
+      if (remoteRaw) {
+        remoteData = JSON.parse(remoteRaw) as SyncDataInfo;
+      }
+
+      if (mode === 'download') {
+        if (!remoteRaw) {
+          await browser.notifications.create({
+            type: "basic",
+            iconUrl: iconLogo,
+            title: browser.i18n.getMessage(titleKey),
+            message: `${browser.i18n.getMessage('error')}：Gist File ${setting.gistFileName} Not Found`
+          });
+          return;
+        }
+        if (!remoteData || remoteData.bookmarks == undefined || remoteData.bookmarks.length == 0) {
+          if (setting.enableNotify) {
+            await browser.notifications.create({
+              type: "basic",
+              iconUrl: iconLogo,
+              title: browser.i18n.getMessage(titleKey),
+              message: `${browser.i18n.getMessage('error')}：Gist File ${setting.gistFileName} is NULL`
+            });
+          }
+          return;
+        }
+      }
+
+      const syncdata = await withSyncState(async (state) => {
+        const legacyRemote = !!remoteData && isLegacyRemote(remoteData);
+
+        if (legacyRemote) {
+          if (mode === 'download') {
+            // Old remote format without syncIds: keep the original replace-local behavior,
+            // then rewrite the remote in the new format.
+            state.syncIdMap = {};
+            state.syncMeta = {};
+            state.tombstones = [];
+            state.bootstrapped = false;
+            await removeLocalBookmarkNodes();
+            await createBookmarkTree(remoteData!.bookmarks, state);
+            state.bootstrapped = true;
+            const freshTree = await getBookmarks();
+            const localFlat = flattenLocalTree(freshTree, state, browserType);
+            const merged = mergeTrees(localFlat, emptyFlattenedTree(), state.tombstones, [], state.deviceId);
+            state.tombstones = merged.tombstones;
+            return buildSyncData(merged, state, browserType, browser.runtime.getManifest().version);
+          }
+          // Old remote format on upload: replace it with the local tree in new format.
+          const localFlat = flattenLocalTree(localTree, state, browserType);
+          const merged = mergeTrees(localFlat, emptyFlattenedTree(), state.tombstones, [], state.deviceId);
+          state.tombstones = merged.tombstones;
+          state.bootstrapped = true;
+          return buildSyncData(merged, state, browserType, browser.runtime.getManifest().version);
+        }
+
+        const wasBootstrapped = state.bootstrapped;
+        let localFlat = flattenLocalTree(localTree, state, browserType);
+        const remoteFlat = flattenRemoteTree(remoteData?.bookmarks, browserType);
+        if (!wasBootstrapped && localFlat.nodes.size > 0 && remoteFlat.nodes.size > 0) {
+          localFlat = bootstrapLocalMatching(localFlat, remoteFlat, state);
+        }
+        const merged = mergeTrees(localFlat, remoteFlat, state.tombstones, remoteData?.deleted ?? [], state.deviceId);
+        state.tombstones = merged.tombstones;
+        await applyMergedToLocal(merged, localFlat, state, browserType);
+        state.bootstrapped = true;
+        return buildSyncData(merged, state, browserType, browser.runtime.getManifest().version);
+      });
+
       await BookmarkService.update({
         files: {
           [setting.gistFileName]: {
@@ -110,69 +230,33 @@ export default defineBackground(() => {
         await browser.notifications.create({
           type: "basic",
           iconUrl: iconLogo,
-          title: browser.i18n.getMessage('uploadBookmarks'),
+          title: browser.i18n.getMessage(titleKey),
           message: browser.i18n.getMessage('success')
         });
       }
-
     }
     catch (error: any) {
       console.error(error);
       await browser.notifications.create({
         type: "basic",
         iconUrl: iconLogo,
-        title: browser.i18n.getMessage('uploadBookmarks'),
+        title: browser.i18n.getMessage(titleKey),
         message: `${browser.i18n.getMessage('error')}：${error.message}`
       });
     }
   }
-  async function downloadBookmarks() {
+
+  async function removeAllBookmarks() {
     try {
-      let gist = await BookmarkService.get();
-      let setting = await Setting.build()
-      if (gist) {
-        let syncdata: SyncDataInfo = JSON.parse(gist);
-        if (syncdata.bookmarks == undefined || syncdata.bookmarks.length == 0) {
-          if (setting.enableNotify) {
-            await browser.notifications.create({
-              type: "basic",
-              iconUrl: iconLogo,
-              title: browser.i18n.getMessage('downloadBookmarks'),
-              message: `${browser.i18n.getMessage('error')}：Gist File ${setting.gistFileName} is NULL`
-            });
-          }
-          return;
-        }
-        await clearBookmarkTree();
-        await createBookmarkTree(syncdata.bookmarks);
-        const count = getBookmarkCount(syncdata.bookmarks);
-        await browser.storage.local.set({ remoteCount: count });
-        if (setting.enableNotify) {
-          await browser.notifications.create({
-            type: "basic",
-            iconUrl: iconLogo,
-            title: browser.i18n.getMessage('downloadBookmarks'),
-            message: browser.i18n.getMessage('success')
-          });
-        }
+      const tree = await getBookmarks();
+      const ids: string[] = [];
+      tree[0]?.children?.forEach(child => collectBookmarkIds(child, ids));
+      const cleared = await clearBookmarkTree();
+      if (cleared) {
+        await recordTombstonesForIds(ids);
       }
-      else {
-        await browser.notifications.create({
-          type: "basic",
-          iconUrl: iconLogo,
-          title: browser.i18n.getMessage('downloadBookmarks'),
-          message: `${browser.i18n.getMessage('error')}：Gist File ${setting.gistFileName} Not Found`
-        });
-      }
-    }
-    catch (error: any) {
+    } catch (error) {
       console.error(error);
-      await browser.notifications.create({
-        type: "basic",
-        iconUrl: iconLogo,
-        title: browser.i18n.getMessage('downloadBookmarks'),
-        message: `${browser.i18n.getMessage('error')}：${error.message}`
-      });
     }
   }
 
@@ -187,7 +271,24 @@ export default defineBackground(() => {
     return bookmarkTree;
   }
 
-  async function clearBookmarkTree() {
+  async function removeLocalBookmarkNodes() {
+    let bookmarks = await getBookmarks();
+    let tempNodes: BookmarkInfo[] = [];
+    bookmarks[0].children?.forEach(c => {
+      c.children?.forEach(d => {
+        tempNodes.push(d)
+      })
+    });
+    if (tempNodes.length > 0) {
+      for (let node of tempNodes) {
+        if (node.id) {
+          await browser.bookmarks.removeTree(node.id)
+        }
+      }
+    }
+  }
+
+  async function clearBookmarkTree(): Promise<boolean> {
     try {
       let setting = await Setting.build()
       if (setting.githubToken == '') {
@@ -199,20 +300,7 @@ export default defineBackground(() => {
       if (setting.gistFileName == '') {
         throw new Error("Gist File Not Found");
       }
-      let bookmarks = await getBookmarks();
-      let tempNodes: BookmarkInfo[] = [];
-      bookmarks[0].children?.forEach(c => {
-        c.children?.forEach(d => {
-          tempNodes.push(d)
-        })
-      });
-      if (tempNodes.length > 0) {
-        for (let node of tempNodes) {
-          if (node.id) {
-            await browser.bookmarks.removeTree(node.id)
-          }
-        }
-      }
+      await removeLocalBookmarkNodes();
       if (curOperType === OperType.REMOVE && setting.enableNotify) {
         await browser.notifications.create({
           type: "basic",
@@ -221,6 +309,7 @@ export default defineBackground(() => {
           message: browser.i18n.getMessage('success')
         });
       }
+      return true;
     }
     catch (error: any) {
       console.error(error);
@@ -230,10 +319,11 @@ export default defineBackground(() => {
         title: browser.i18n.getMessage('removeAllBookmarks'),
         message: `${browser.i18n.getMessage('error')}：${error.message}`
       });
+      return false;
     }
   }
 
-  async function createBookmarkTree(bookmarkList: BookmarkInfo[] | undefined) {
+  async function createBookmarkTree(bookmarkList: BookmarkInfo[] | undefined, state?: LocalSyncState) {
     if (bookmarkList == null) {
       return;
     }
@@ -278,7 +368,7 @@ export default defineBackground(() => {
               break;
           }
         }
-        await createBookmarkTree(node.children);
+        await createBookmarkTree(node.children, state);
         continue;
       }
 
@@ -293,9 +383,12 @@ export default defineBackground(() => {
       } catch (err) {
         console.error(res, err);
       }
+      if (res.id && state) {
+        assignNewSyncId(state, res.id, Date.now());
+      }
       if (res.id && node.children && node.children.length > 0) {
         node.children.forEach(c => c.parentId = res.id);
-        await createBookmarkTree(node.children);
+        await createBookmarkTree(node.children, state);
       }
     }
   }
@@ -321,47 +414,6 @@ export default defineBackground(() => {
     await browser.storage.local.set({ localCount: count });
   }
 
-
-  function formatBookmarks(bookmarks: BookmarkInfo[]): BookmarkInfo[] | undefined {
-    if (bookmarks[0].children) {
-      for (let a of bookmarks[0].children) {
-        switch (a.id) {
-          case "1":
-          case "toolbar_____":
-            a.title = RootBookmarksType.ToolbarFolder;
-            break;
-          case "menu________":
-            a.title = RootBookmarksType.MenuFolder;
-            break;
-          case "2":
-          case "unfiled_____":
-            a.title = RootBookmarksType.UnfiledFolder;
-            break;
-          case "3":
-          case "mobile______":
-            a.title = RootBookmarksType.MobileFolder;
-            break;
-        }
-      }
-    }
-
-    let a = format(bookmarks[0]);
-    return a.children;
-  }
-
-  function format(b: BookmarkInfo): BookmarkInfo {
-    b.dateAdded = undefined;
-    b.dateGroupModified = undefined;
-    b.id = undefined;
-    b.index = undefined;
-    b.parentId = undefined;
-    b.type = undefined;
-    b.unmodifiable = undefined;
-    if (b.children && b.children.length > 0) {
-      b.children?.map(c => format(c))
-    }
-    return b;
-  }
   ///暂时不启用自动备份
   /*
   async function backupToLocalStorage(bookmarks: BookmarkInfo[]) {
