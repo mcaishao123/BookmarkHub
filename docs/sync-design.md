@@ -248,7 +248,21 @@ interface FlatNode {
 - 自动同步复用 `syncBookmarks('auto')` 的双向合并流程；与手动操作共用 `curOperType` 互斥，进行中不会重复触发。
 - 自动同步成功时不弹通知，失败时仍通知；完成后清除角标并刷新本地数量。
 
-## 12. 代码位置
+## 12. 时光机
+
+基于 Gist 的历史版本（revision）实现书签回滚：
+
+- `BookmarkService.getCommits()` 读取 `GET /gists/{id}/commits` 获取历史版本列表（时间倒序）。
+- `BookmarkService.getRevision(version)` 读取指定版本的文件内容。
+- 设置页“时光机”页面展示历史版本，可选择任意非当前版本恢复。
+- 恢复流程（`background.ts` 的 `restoreRevision`）：
+  1. 解析目标版本的书签树，将节点 `updatedAt` 设为当前时间，确保覆盖其他设备的较新修改。
+  2. 为当前本地/远端存在但目标版本中不存在的节点生成删除墓碑，并过滤掉目标版本中仍存活节点的旧墓碑。
+  3. 通过 `applyMergedToLocal()` 将本地书签树调整为目标版本。
+  4. 将恢复后的数据 `PATCH` 回 Gist，生成新的历史版本；其他设备下次同步时会按墓碑删除多余书签并更新到恢复后的内容。
+- 旧格式（无 `syncId`）历史版本走清空重建分支，并为旧节点补墓碑。
+
+## 13. 代码位置
 
 - `src/utils/bookmarkSync.ts`：同步状态、展开、合并、墓碑、增量应用、远端数据构建。
 - `src/entrypoints/background.ts`：上传/下载/自动同步入口、Gist 读写、浏览器事件监听、清空全部。

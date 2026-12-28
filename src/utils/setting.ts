@@ -11,6 +11,7 @@ export class SettingBase implements Options {
     autoSync: boolean = false;
     autoSyncInterval: number = 180;
     syncOnChange: boolean = true;
+    theme: string = 'system';
 }
 export class Setting extends SettingBase {
     private constructor() { super() }
@@ -25,6 +26,7 @@ export class Setting extends SettingBase {
         const interval = Number(options.autoSyncInterval);
         setting.autoSyncInterval = Number.isFinite(interval) && interval > 0 ? interval : 180;
         setting.syncOnChange = options.syncOnChange === true || options.syncOnChange === 'true';
+        setting.theme = typeof options.theme === 'string' ? options.theme : 'system';
         return setting;
     }
 }

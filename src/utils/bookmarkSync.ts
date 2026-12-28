@@ -668,6 +668,23 @@ export async function applyMergedToLocal(
     }
 
     // 2. Create nodes that only exist on the remote side (parents first).
+    // Some browsers (e.g. Edge) do not expose a mobile bookmarks root folder.
+    // Fall back to the unfiled root so those bookmarks are not dropped.
+    const availableRootIds = new Set<string>()
+    try {
+        const tree = await browser.bookmarks.getTree()
+        tree[0]?.children?.forEach(child => {
+            if (child.id) availableRootIds.add(child.id)
+        })
+    } catch (error) {
+        console.error('getTree failed', error)
+    }
+    const resolveRootId = (rootType: RootBookmarksType): string => {
+        const id = localRootId(rootType, browserType)
+        if (availableRootIds.size === 0 || availableRootIds.has(id)) return id
+        return localRootId(RootBookmarksType.UnfiledFolder, browserType)
+    }
+
     const mergedDepth = computeDepths(merged)
     const missing = [...merged.nodes.values()]
         .filter(node => !browserIdBySyncId.has(node.syncId))
@@ -681,7 +698,7 @@ export async function applyMergedToLocal(
                 continue
             }
         } else {
-            parentId = localRootId(node.rootType, browserType)
+            parentId = resolveRootId(node.rootType)
         }
         try {
             const details: any = { parentId, title: node.title }
@@ -755,7 +772,9 @@ export async function applyMergedToLocal(
         ? ROOT_TYPES
         : [RootBookmarksType.ToolbarFolder, RootBookmarksType.UnfiledFolder, RootBookmarksType.MobileFolder]
     for (const rootType of rootTypes) {
-        await reorderContainer(localRootId(rootType, browserType), merged.roots[rootType] ?? [])
+        const rootId = localRootId(rootType, browserType)
+        if (availableRootIds.size > 0 && !availableRootIds.has(rootId)) continue
+        await reorderContainer(rootId, merged.roots[rootType] ?? [])
     }
     const folders = [...merged.nodes.values()]
         .filter(node => node.isFolder)

@@ -11,6 +11,7 @@ export default new OptionsSync({
         autoSync: false,
         autoSyncInterval: 180,
         syncOnChange: true,
+        theme: 'system',
     },
 
     // List of functions that are called when the extension is updated
