@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "모든 북마크를 삭제합니다. 사전에 백업하세요.",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "자동 동기화 사용",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "자동 동기화 간격(분)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "북마크 변경 후 자동 동기화",
+        "description": ""
     }
 }

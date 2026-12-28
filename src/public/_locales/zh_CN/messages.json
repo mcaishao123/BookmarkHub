@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "清空本地浏览器书签，请先做好备份",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "启用自动同步",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "自动同步间隔（分钟）",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "书签变更后自动同步",
+        "description": ""
     }
 }

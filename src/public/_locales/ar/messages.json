@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "أزل جميع العلامات المرجعية. يرجى إجراء نسخ احتياطي أولاً",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "تفعيل المزامنة التلقائية",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "فاصل المزامنة التلقائية (بالدقائق)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "المزامنة بعد تغيير العلامات المرجعية",
+        "description": ""
     }
 }

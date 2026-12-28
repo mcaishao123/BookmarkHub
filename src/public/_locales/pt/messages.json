@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "Remover todos os favoritos. Por favor, faça um backup primeiro.",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "Ativar sincronização automática",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "Intervalo de sincronização automática (minutos)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "Sincronizar após alterações nos favoritos",
+        "description": ""
     }
 }

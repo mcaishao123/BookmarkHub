@@ -231,8 +231,25 @@ interface FlatNode {
 - 首次结构匹配是启发式匹配：同名文件夹或重复 URL 可能匹配到非预期节点。
 - 某些浏览器不允许创建的 URL（例如 Firefox 的 `chrome://` 书签）创建失败时，该节点会保留在远端合并结果中，后续同步继续重试。
 
-## 11. 代码位置
+## 11. 自动同步
+
+设置页提供以下选项（`src/utils/optionsStorage.ts`）：
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `autoSync` | `false` | 是否启用自动同步 |
+| `autoSyncInterval` | `180` | 定时同步间隔（分钟，最小 1，默认 3 小时） |
+| `syncOnChange` | `true` | 本地书签变更后是否自动同步 |
+
+实现位于 `src/entrypoints/background.ts`：
+
+- 通过 `browser.alarms` 创建周期任务 `bookmarkhub-auto-sync`；`autoSync` 关闭或间隔变化时在扩展启动、安装、设置变更时重新配置。
+- 本地书签 `onCreated` / `onChanged` / `onMoved` / `onRemoved` 触发后，若开启 `autoSync` 且 `syncOnChange`，延迟 5 秒执行一次同步（多次变更合并为一次）。
+- 自动同步复用 `syncBookmarks('auto')` 的双向合并流程；与手动操作共用 `curOperType` 互斥，进行中不会重复触发。
+- 自动同步成功时不弹通知，失败时仍通知；完成后清除角标并刷新本地数量。
+
+## 12. 代码位置
 
 - `src/utils/bookmarkSync.ts`：同步状态、展开、合并、墓碑、增量应用、远端数据构建。
-- `src/entrypoints/background.ts`：上传/下载入口、Gist 读写、浏览器事件监听、清空全部。
+- `src/entrypoints/background.ts`：上传/下载/自动同步入口、Gist 读写、浏览器事件监听、清空全部。
 - `src/utils/models.ts`：`BookmarkInfo`、`Tombstone`、`SyncDataInfo` 数据模型。

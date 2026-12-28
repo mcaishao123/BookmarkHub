@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "Supprimez tous les signets. Veuillez effectuer une sauvegarde au préalable.",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "Activer la synchronisation automatique",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "Intervalle de synchronisation automatique (minutes)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "Synchroniser après modification des signets",
+        "description": ""
     }
 }

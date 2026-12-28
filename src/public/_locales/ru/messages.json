@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "Удалить все закладки, пожалуйста сделайте резервную копию",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "Включить автосинхронизацию",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "Интервал автосинхронизации (минуты)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "Синхронизировать после изменения закладок",
+        "description": ""
     }
 }

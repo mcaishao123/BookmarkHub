@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "Remove All Bookmarks, Please backup first",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "Enable Auto Sync",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "Auto Sync Interval (minutes)",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "Sync After Bookmark Changes",
+        "description": ""
     }
 }

@@ -20,13 +20,88 @@ import {
 } from '../utils/bookmarkSync'
 import type { LocalSyncState } from '../utils/bookmarkSync'
 
-export default defineBackground(() => {
+const AUTO_SYNC_ALARM = 'bookmarkhub-auto-sync'
+const CHANGE_SYNC_DELAY = 5000
 
-  browser.runtime.onInstalled.addListener(c => {
-  });
+export default defineBackground(() => {
 
   let curOperType = OperType.NONE;
   let curBrowserType = BrowserType.CHROME;
+  let changeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  configureAutoSync();
+
+  browser.runtime.onInstalled.addListener(c => {
+    configureAutoSync();
+  });
+
+  browser.runtime.onStartup.addListener(() => {
+    configureAutoSync();
+  });
+
+  browser.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name === AUTO_SYNC_ALARM) {
+      triggerAutoSync();
+    }
+  });
+
+  browser.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local') return;
+    if (changes.autoSync || changes.autoSyncInterval) {
+      configureAutoSync();
+    }
+  });
+
+  async function configureAutoSync() {
+    try {
+      const setting = await Setting.build();
+      const existing = await browser.alarms.get(AUTO_SYNC_ALARM);
+      if (setting.autoSync) {
+        const period = Math.max(1, setting.autoSyncInterval);
+        if (!existing || existing.periodInMinutes !== period) {
+          await browser.alarms.clear(AUTO_SYNC_ALARM);
+          await browser.alarms.create(AUTO_SYNC_ALARM, { periodInMinutes: period });
+        }
+      } else if (existing) {
+        await browser.alarms.clear(AUTO_SYNC_ALARM);
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  function scheduleChangeSync() {
+    if (changeSyncTimer) {
+      clearTimeout(changeSyncTimer);
+    }
+    changeSyncTimer = setTimeout(async () => {
+      changeSyncTimer = null;
+      try {
+        const setting = await Setting.build();
+        if (!setting.autoSync || !setting.syncOnChange) return;
+        await triggerAutoSync();
+      } catch (error) {
+        console.error(error);
+      }
+    }, CHANGE_SYNC_DELAY);
+  }
+
+  async function triggerAutoSync() {
+    if (curOperType !== OperType.NONE) return;
+    try {
+      const setting = await Setting.build();
+      if (!setting.autoSync) return;
+      curOperType = OperType.SYNC;
+      await syncBookmarks('auto');
+      browser.action.setBadgeText({ text: "" });
+      await refreshLocalCount();
+    } catch (error) {
+      console.error(error);
+    } finally {
+      curOperType = OperType.NONE;
+    }
+  }
+
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.name === 'upload') {
       if (curOperType !== OperType.NONE) {
@@ -83,6 +158,7 @@ export default defineBackground(() => {
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
       refreshLocalCount();
       handleBookmarkCreated(id, info?.dateAdded).catch(err => console.error(err));
+      scheduleChangeSync();
     }
   });
   browser.bookmarks.onChanged.addListener((id, info) => {
@@ -91,6 +167,7 @@ export default defineBackground(() => {
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
       handleBookmarkChanged(id).catch(err => console.error(err));
+      scheduleChangeSync();
     }
   })
   browser.bookmarks.onMoved.addListener((id, info) => {
@@ -99,6 +176,7 @@ export default defineBackground(() => {
       browser.action.setBadgeText({ text: "!" });
       browser.action.setBadgeBackgroundColor({ color: "#F00" });
       handleBookmarkChanged(id).catch(err => console.error(err));
+      scheduleChangeSync();
     }
   })
   browser.bookmarks.onRemoved.addListener((id, info) => {
@@ -113,6 +191,7 @@ export default defineBackground(() => {
         node.children.forEach(child => collectBookmarkIds(child, removedIds));
       }
       recordTombstonesForIds(removedIds).catch(err => console.error(err));
+      scheduleChangeSync();
     }
   })
 
@@ -130,8 +209,8 @@ export default defineBackground(() => {
     await syncBookmarks('download');
   }
 
-  async function syncBookmarks(mode: 'upload' | 'download') {
-    const titleKey = mode === 'upload' ? 'uploadBookmarks' : 'downloadBookmarks';
+  async function syncBookmarks(mode: 'upload' | 'download' | 'auto') {
+    const titleKey = mode === 'upload' ? 'uploadBookmarks' : mode === 'download' ? 'downloadBookmarks' : 'syncBookmarks';
     try {
       let setting = await Setting.build()
       if (setting.githubToken == '') {
@@ -226,7 +305,7 @@ export default defineBackground(() => {
       });
       const count = getBookmarkCount(syncdata.bookmarks);
       await browser.storage.local.set({ remoteCount: count });
-      if (setting.enableNotify) {
+      if (setting.enableNotify && mode !== 'auto') {
         await browser.notifications.create({
           type: "basic",
           iconUrl: iconLogo,

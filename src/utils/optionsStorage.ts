@@ -8,6 +8,9 @@ export default new OptionsSync({
         gistFileName: 'BookmarkHub',
         enableNotify: true,
         githubURL: 'https://api.github.com',
+        autoSync: false,
+        autoSyncInterval: 180,
+        syncOnChange: true,
     },
 
     // List of functions that are called when the extension is updated

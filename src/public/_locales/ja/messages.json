@@ -86,5 +86,17 @@
     "removeAllBookmarksDesc": {
         "message": "全てのブックマークを削除します。事前にバックアップを行ってください。",
         "description": ""
+    },
+    "enableAutoSync": {
+        "message": "自動同期を有効にする",
+        "description": ""
+    },
+    "autoSyncInterval": {
+        "message": "自動同期の間隔（分）",
+        "description": ""
+    },
+    "syncOnChange": {
+        "message": "ブックマーク変更後に自動同期",
+        "description": ""
     }
 }
