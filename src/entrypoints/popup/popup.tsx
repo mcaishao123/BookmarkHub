@@ -20,7 +20,6 @@ interface LocalState {
 
 const Popup: React.FC = () => {
     const [local, setLocal] = useState<LocalState>({ localCount: 0, lastSyncAt: 0, lastSyncStatus: '' })
-    const [autoSync, setAutoSync] = useState(false)
     const [theme, setTheme] = useState('system')
     const [gistID, setGistID] = useState('')
     const [syncing, setSyncing] = useState<ActionName | null>(null)
@@ -38,17 +37,12 @@ const Popup: React.FC = () => {
         refreshLocal()
         optionsStorage.getAll().then(raw => {
             const opts = raw as Record<string, any>
-            setAutoSync(opts.autoSync === true || opts.autoSync === 'true')
             setTheme(typeof opts.theme === 'string' ? opts.theme : 'system')
             setGistID(typeof opts.gistID === 'string' ? opts.gistID : '')
         })
         const onChanged = (changes: Record<string, any>) => {
             if (changes.localCount || changes.lastSyncAt || changes.lastSyncStatus) {
                 refreshLocal()
-            }
-            if (changes.autoSync) {
-                const value = changes.autoSync.newValue
-                setAutoSync(value === true || value === 'true')
             }
             if (changes.theme) {
                 setTheme(typeof changes.theme.newValue === 'string' ? changes.theme.newValue : 'system')
@@ -62,17 +56,6 @@ const Popup: React.FC = () => {
     }, [refreshLocal])
 
     useEffect(() => applyTheme(theme), [theme])
-
-    const toggleAutoSync = async () => {
-        const next = !autoSync
-        setAutoSync(next)
-        try {
-            await optionsStorage.set({ autoSync: next } as any)
-        } catch (error) {
-            console.error(error)
-            setAutoSync(!next)
-        }
-    }
 
     const runAction = async (name: ActionName) => {
         if (syncing) return
@@ -150,22 +133,6 @@ const Popup: React.FC = () => {
                     <span className="popup-info-label">{t('statLastSync')}</span>
                     <span className="popup-info-value">{lastSyncText}</span>
                 </div>
-            </div>
-
-            <div className="popup-auto">
-                <div>
-                    <div className="popup-auto-title">{t('enableAutoSync')}</div>
-                    <div className="popup-auto-desc">{t('popupAutoSyncDesc')}</div>
-                </div>
-                <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoSync}
-                    className={`ui-switch ${autoSync ? 'on' : ''}`}
-                    onClick={toggleAutoSync}
-                >
-                    <span className="ui-switch-thumb" />
-                </button>
             </div>
 
             <button
